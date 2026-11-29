@@ -7,6 +7,7 @@
 #include <iostream>
 #include <iomanip>
 #include <string>
+#include <cctype>
 #include <cstdlib>
 
 using namespace std;
@@ -14,6 +15,7 @@ using namespace std;
 #define HORAS_DIA 24
 #define MAX_CARGAS 3
 #define SEMILLA 2026
+#define DIAS_SEMANA 7
 
 // --- CONSTANTES DEL NEGOCIO: LAVANDERÍA ---
 const float POTENCIA_CRITICA = 1.2;     // Bomba de agua y Recepción (kW)
@@ -140,19 +142,33 @@ public:
 
 
 // ============================================================================
-// 5. ASOCIACIÓN: Mercado
+// 5. ASOCIACIÓN: Mercado (Semana real XM: 21 al 27 de sep. de 2026)
 // ============================================================================
 class Mercado {
-public:
-    float precioHora(int hora) const {
-        int minimo, maximo;
-        if (hora <= 6)       { minimo = 398; maximo = 640; }
-        else if (hora <= 14) { minimo = 456; maximo = 970; }
-        else if (hora <= 17) { minimo = 596; maximo = 1040; }
-        else if (hora <= 20) { minimo = 705; maximo = 1612; }
-        else                 { minimo = 565; maximo = 970; }
+private:
+    // Matriz de 7 dias  (COP/kWh)
+    const float PRECIOS[DIAS_SEMANA][HORAS_DIA] = {
+        {398,398,461,502,502,511,511,502,511,502,511,565,565,565,596,596,753,753,1093,1093,884,753,596,565}, // Lun 21
+        {415,415,421,499,499,538,538,510,499,499,538,573,538,573,661,712,1040,712,1611,837,860,712,661,661}, // Mar 22
+        {463,465,465,465,465,467,465,467,465,465,465,465,465,465,504,648,656,656,1612,1273,940,656,648,580}, // Mie 23
+        {569,569,569,569,569,569,569,569,569,495,569,569,569,569,712,712,712,712,1601,1601,928,712,712,712}, // Jue 24
+        {526,526,526,526,526,537,537,642,537,537,537,642,537,970,970,970,970,970,1603,1603,970,970,970,833}, // Vie 25
+        {584,584,598,603,603,640,640,603,598,598,598,705,705,705,705,705,705,705,1602,751,705,705,640,598}, // Sab 26
+        {456,570,518,609,609,609,570,456,456,456,456,456,456,456,609,609,641,644,890,890,890,817,644,620}  // Dom 27
+    };
 
-        return static_cast<float>(minimo + rand() % (maximo - minimo + 1));
+public:
+    // Nuevo metodo EA3: devuelve el precio real de un dia (0..6) y una hora (0..23)
+    float precio(int dia, int hora) const {
+        if (dia >= 0 && dia < DIAS_SEMANA && hora >= 0 && hora < HORAS_DIA) {
+            return PRECIOS[dia][hora];
+        }
+        return 0.0f;
+    }
+
+    // Mantenemos este metodo usando el dia 0 para que no se dañe la opcion 3 (simular 1 dia)
+    float precioHora(int hora) const {
+        return precio(0, hora);
     }
 
     float nivelEmbalses(int hora) const {
@@ -160,6 +176,63 @@ public:
         return (nivel < 20.0f) ? 20.0f : nivel;
     }
 };
+    // Sobrecarga 1: costo de una hora a partir de kW y precio
+float costo(float kw, float precio) {
+    return kw * precio;
+}
+
+// Sobrecarga 2: suma total de un arreglo de costos de n elementos
+float costo(float costos[], int n) {
+    float total = 0.0f;
+    for (int i = 0; i < n; i++) {
+        total += costos[i];
+    }
+    return total;
+}
+
+//4 funciones propias con parámetros y retorno
+float promedio(float costos[], int n) {
+    if (n <= 0) return 0.0f;
+    return costo(costos, n) / static_cast<float>(n);
+}
+
+int horaMasCara(const float costosDia[], int horas) {
+    int indiceMax = 0;
+    for (int h = 1; h < horas; h++) {
+        if (costosDia[h] > costosDia[indiceMax]) {
+            indiceMax = h;
+        }
+    }
+    return indiceMax;
+}
+
+int diaMasCaro(const float costosSemana[][HORAS_DIA], int dias) {
+    int mejorDia = 0;
+    float maxCosto = -1.0f;
+    for (int d = 0; d < dias; d++) {
+        float sumaDia = 0.0f;
+        for (int h = 0; h < HORAS_DIA; h++) {
+            sumaDia += costosSemana[d][h];
+        }
+        if (sumaDia > maxCosto) {
+            maxCosto = sumaDia;
+            mejorDia = d;
+        }
+    }
+    return mejorDia;
+}
+
+float costoSemana(const float costosSemana[][HORAS_DIA], int dias) {
+    float total = 0.0f;
+    for (int d = 0; d < dias; d++) {
+        for (int h = 0; h < HORAS_DIA; h++) {
+            total += costosSemana[d][h];
+        }
+    }
+    return total;
+}
+    
+
 
 
 // ============================================================================
@@ -168,15 +241,38 @@ public:
 class Negocio {
 private:
     string nombre;
+    string responsable;          // Nuevo atributo 
     Medidor medidor;             // Composición: el medidor nace y muere con el negocio
     Carga* cargas[MAX_CARGAS];   // Agregación: arreglo de punteros a Carga creadas afuera
     int numCargas;
     Mercado* mercado;            // Asociación: conoce el mercado pero no lo crea
 
+    float costos[DIAS_SEMANA][HORAS_DIA]; //  Matriz semanal de costos
+    float costoConSemana;                 // NUEVO
+    float costoSinSemana;                 //  NUEVO
+    int diasCumplidos[MAX_CARGAS];        // NUEVO
+
     float costoCon;
     float costoSin;
     int horasSimuladas;
     int fallas;
+
+      // Resto de atributos
+
+    public:
+    Negocio(string n, string resp, Mercado* m) 
+        : nombre(n), responsable(resp), mercado(m), numCargas(0), 
+          costoConSemana(0.0f), costoSinSemana(0.0f),
+          costoCon(0.0f), costoSin(0.0f), horasSimuladas(0), fallas(0) {
+        for (int i = 0; i < MAX_CARGAS; i++) {
+            diasCumplidos[i] = 0;
+        }
+        for (int d = 0; d < DIAS_SEMANA; d++) {
+            for (int h = 0; h < HORAS_DIA; h++) {
+                costos[d][h] = 0.0f;
+            }
+        }
+    }
 
 public:
     Negocio(string n, Mercado* m) 
@@ -320,6 +416,188 @@ public:
         cout << "Simulacion terminada. Vea el resumen detallado con la Opcion 4." << endl;
     }
 
+    // ============================================================================
+    // SIMULACIÓN SEMANA REAL (7 DÍAS x 24 HORAS) - Punto 5 EA3
+    // ============================================================================
+    void simularSemana() {
+        const string NOMBRES_DIAS[DIAS_SEMANA] = {
+            "Lun 21", "Mar 22", "Mie 23", "Jue 24", "Vie 25", "Sab 26", "Dom 27"
+        };
+
+        costoConSemana = 0.0f;
+        costoSinSemana = 0.0f;
+        medidor.reiniciar();
+
+        for (int i = 0; i < numCargas; i++) {
+            diasCumplidos[i] = 0;
+        }
+
+        // Dos ciclos for anidados: 7 dias x 24 horas
+        for (int d = 0; d < DIAS_SEMANA; d++) {
+            // Reiniciar el contador de horas diarias de cada carga al iniciar el dia
+            for (int i = 0; i < numCargas; i++) {
+                cargas[i]->reiniciarHoras();
+            }
+
+            for (int h = 0; h < HORAS_DIA; h++) {
+                float precioHora = mercado->precio(d, h);
+                float embalses = mercado->nivelEmbalses(h);
+
+                // Escenario sin gestor (todas las cargas encendidas las 24h)
+                float potenciaTotalPosible = POTENCIA_CRITICA + POTENCIA_APLAZ1 + POTENCIA_APLAZ2;
+                costoSinSemana += costo(potenciaTotalPosible, precioHora);
+
+                int horasRestantesDia = HORAS_DIA - h;
+                bool deseoEncender[MAX_CARGAS];
+
+                // Polimorfismo: carga critica
+                deseoEncender[0] = cargas[0]->debeEncender(h, precioHora, embalses);
+
+
+                if (numCargas == 0) {
+                     cout << " [ERROR] No hay cargas registradas en el negocio." << endl;
+                     return;
+                    }
+
+                // Polimorfismo + regla de horas minimas en cargas aplazables
+                for (int i = 1; i < numCargas; i++) {
+                    CargaAplazable* cap = dynamic_cast<CargaAplazable*>(cargas[i]);
+                    bool estado = cargas[i]->debeEncender(h, precioHora, embalses);
+
+                    if (cap) {
+                        int faltantes = cap->getHorasMinimas() - cargas[i]->getHorasUso();
+                        if (faltantes > 0 && horasRestantesDia <= faltantes) {
+                            estado = true;
+                        }
+                    }
+                    deseoEncender[i] = estado;
+                }
+
+                // Control de potencia contratada (deslastre si supera el limite)
+                float potenciaPrevista = 0.0f;
+                for (int i = 0; i < numCargas; i++) {
+                    if (deseoEncender[i]) {
+                        potenciaPrevista += cargas[i]->getPotencia();
+                    }
+                }
+                if (potenciaPrevista > POTENCIA_CONTRATADA && numCargas > 2) {
+                    if (deseoEncender[2]) deseoEncender[2] = false;
+                }
+
+                // Encender/apagar equipos y calcular kW activos en esta hora
+                float kwHoraActual = 0.0f;
+                for (int i = 0; i < numCargas; i++) {
+                    if (deseoEncender[i]) {
+                        cargas[i]->encender();
+                        kwHoraActual += cargas[i]->getPotencia();
+                    } else {
+                        cargas[i]->apagar();
+                    }
+                }
+
+                // Guardar el costo de esta hora en la matriz costos[7][24]
+                float costoHoraActual = costo(kwHoraActual, precioHora);
+                costos[d][h] = costoHoraActual;
+                costoConSemana += costoHoraActual;
+                medidor.registrarConsumo(kwHoraActual, precioHora);
+            }
+
+            // Al terminar las 24h del dia d, verificar si cada carga aplazable cumplio sus horas minimas
+            for (int i = 1; i < numCargas; i++) {
+                CargaAplazable* cap = dynamic_cast<CargaAplazable*>(cargas[i]);
+                if (cap && cargas[i]->getHorasUso() >= cap->getHorasMinimas()) {
+                    diasCumplidos[i]++;
+                }
+            }
+        }
+
+        cout << "\n[OK] Simulacion de la semana real (21 al 27 de sep. de 2026) completada." << endl;
+        cout << "     Los 168 costos horarios se guardaron en la matriz costos[7][24]." << endl;
+    }
+
+    // ============================================================================
+    // REPORTE SEMANAL Y PROYECCIÓN MENSUAL - Punto 6 EA3
+    // ============================================================================
+    void reporteSemanal() {
+        const string NOMBRES_DIAS[DIAS_SEMANA] = {
+            "Lunes 21 sep", "Martes 22 sep", "Miercoles 23 sep",
+            "Jueves 24 sep", "Viernes 25 sep", "Sabado 26 sep", "Domingo 27 sep"
+        };
+
+        cout << fixed << setprecision(2);
+        cout << "\n=======================================================================================" << endl;
+        cout << "                    REPORTE SEMANAL REAL - WATTCONTROL (21 - 27 SEP)                   " << endl;
+        cout << "=======================================================================================" << endl;
+        cout << "Negocio     : " << nombre << endl;
+        cout << "Responsable : " << responsable << endl;
+        cout << "---------------------------------------------------------------------------------------" << endl;
+        cout << left << setw(20) << "Dia"
+             << setw(22) << "Costo Total Dia (COP)"
+             << setw(22) << "Promedio Hora (COP)"
+             << setw(20) << "Hora Mas Cara Dia" << endl;
+        cout << "---------------------------------------------------------------------------------------" << endl;
+
+        // Buscar tambien la hora mas cara de toda la semana
+        int diaHoraMax = 0;
+        int horaMaxSemana = 0;
+        float valorHoraMax = costos[0][0];
+
+        for (int d = 0; d < DIAS_SEMANA; d++) {
+            float totalDia = costo(costos[d], HORAS_DIA);        // Usa sobrecarga 2
+            float promDia = promedio(costos[d], HORAS_DIA);      // Usa funcion propia promedio()
+            int hCaraDia = horaMasCara(costos[d], HORAS_DIA);    // Usa funcion propia horaMasCara()
+
+            for (int h = 0; h < HORAS_DIA; h++) {
+                if (costos[d][h] > valorHoraMax) {
+                    valorHoraMax = costos[d][h];
+                    diaHoraMax = d;
+                    horaMaxSemana = h;
+                }
+            }
+
+            cout << left << setw(20) << NOMBRES_DIAS[d]
+                 << "$" << setw(21) << totalDia
+                 << "$" << setw(21) << promDia
+                 << setw(2) << hCaraDia << ":00 ($" << costos[d][hCaraDia] << ")" << endl;
+        }
+
+        int idxDiaCaro = diaMasCaro(costos, DIAS_SEMANA);        // Usa funcion propia diaMasCaro()
+        float totalConGestor = costoSemana(costos, DIAS_SEMANA); // Usa funcion propia costoSemana()
+        float ahorroSemanal = costoSinSemana - totalConGestor;
+        float ahorroMensual = ahorroSemanal * 4.0f;
+
+        cout << "---------------------------------------------------------------------------------------" << endl;
+        cout << "INDICADORES CLAVE DE LA SEMANA:" << endl;
+        cout << " - Dia mas caro de la semana  : " << NOMBRES_DIAS[idxDiaCaro]
+             << " ($" << costo(costos[idxDiaCaro], HORAS_DIA) << " COP)" << endl;
+        cout << " - Hora mas cara de la semana : " << NOMBRES_DIAS[diaHoraMax]
+             << " a las " << horaMaxSemana << ":00 ($" << valorHoraMax << " COP)" << endl;
+
+        cout << "---------------------------------------------------------------------------------------" << endl;
+        cout << "CUMPLIMIENTO DE HORAS MINIMAS (CARGAS APLAZABLES):" << endl;
+        for (int i = 1; i < numCargas; i++) {
+            CargaAplazable* cap = dynamic_cast<CargaAplazable*>(cargas[i]);
+            if (cap) {
+                cout << " - " << left << setw(18) << cargas[i]->getNombre()
+                     << ": " << diasCumplidos[i] << " de " << DIAS_SEMANA
+                     << " dias cumplidos (minimo " << cap->getHorasMinimas() << " h/dia)" << endl;
+            }
+        }
+
+        cout << "---------------------------------------------------------------------------------------" << endl;
+        cout << "BALANCE ECONOMICO Y PROYECCION:" << endl;
+        cout << " - Costo SIN gestor (semana)  : $" << costoSinSemana << " COP" << endl;
+        cout << " - Costo CON gestor (semana)  : $" << totalConGestor << " COP" << endl;
+        cout << " - Ahorro semanal obtenido    : $" << ahorroSemanal << " COP";
+        if (costoSinSemana > 0.0f) {
+            float pct = (ahorroSemanal / costoSinSemana) * 100.0f;
+            cout << " (" << setprecision(1) << pct << "%)" << setprecision(2);
+        }
+        cout << endl;
+        cout << " - Proyeccion ahorro mensual  : $" << ahorroMensual << " COP (4 semanas)" << endl;
+        cout << "=======================================================================================\n" << endl;
+    }
+
 
     // ============================================================================
     // REPORTE DE RESUMEN Y AHORRO - Parte 3 (Dentro de Negocio)
@@ -377,6 +655,34 @@ public:
     }
 };
 
+
+// ============================================================================
+// VALIDACIÓN DE TEXTOS CON STRING (empty, length/size, at)
+// ============================================================================
+string leerTextoValido(string etiqueta) {
+    string texto;
+    bool valido = false;
+
+    do {
+        cout << "Ingrese " << etiqueta << ": ";
+        getline(cin, texto);
+
+        if (texto.empty()) {
+            cout << " [ERROR] El campo no puede estar vacio." << endl;
+        } else if (texto.length() < 3) {
+            cout << " [ERROR] Debe tener al menos 3 caracteres (actual: " 
+                 << texto.size() << ")." << endl;
+        } else if (!isupper(static_cast<unsigned char>(texto.at(0)))) {
+            cout << " [ERROR] La primera letra debe ser mayuscula (encontrada: '" 
+                 << texto.at(0) << "')." << endl;
+        } else {
+            valido = true;
+        }
+    } while (!valido);
+
+    return texto;
+}
+
 // ============================================================================
 // 7. MAIN: Menú Interactivo do-while y switch (Sistema Completo)
 // ============================================================================
@@ -387,8 +693,13 @@ int main() {
     CargaCritica bomba("Bomba/Recep", POTENCIA_CRITICA);
     CargaAplazable lavadora("Lavadora Ind", POTENCIA_APLAZ1, MIN_HORAS_APLAZ1);
     CargaAplazable secadora("Secadora Ind", POTENCIA_APLAZ2, MIN_HORAS_APLAZ2);
+    
 
-    Negocio negocio("Lavanderia WattControl", &mercado);
+    cout << "===== CONFIGURACION INICIAL WATTCONTROL =====" << endl;
+    string nombreNegocio = leerTextoValido("el nombre del negocio");
+    string nombreResponsable = leerTextoValido("el nombre del responsable");
+
+    Negocio negocio(nombreNegocio, nombreResponsable, &mercado);
     negocio.agregarCarga(&bomba);
     negocio.agregarCarga(&lavadora);
     negocio.agregarCarga(&secadora);
@@ -397,6 +708,7 @@ int main() {
     float embalsesManual = 50.0f;
     float precioManual = 500.0f;
     bool haySimulacion = false;
+    bool haySemana = false; // <--- NUEVO
     int opcion = 0;
 
     do {
@@ -405,9 +717,12 @@ int main() {
         cout << "2. Evaluar decision de cada equipo" << endl;
         cout << "3. Simular un dia completo (24 h)" << endl;
         cout << "4. Ver resumen y ahorro" << endl;
+        cout << "5. Simular la semana real (7 dias x 24 h)" << endl; // NUEVO
+        cout << "6. Ver reporte semanal y proyeccion mensual" << endl; // NUEVO
         cout << "0. Salir" << endl;
         cout << "----------------------------------------------" << endl;
         cout << "Opcion: ";
+
         cin >> opcion;
 
         switch (opcion) {
@@ -449,6 +764,19 @@ int main() {
                     cout << "Primero simule un dia con la opcion 3." << endl;
                 }
                 break;
+            
+            case 5:
+                negocio.simularSemana();
+                haySemana = true;
+                break;
+
+            case 6:
+                if (haySemana) {
+                    negocio.reporteSemanal();
+                } else {
+                    cout << "Primero simule la semana real con la opcion 5." << endl;
+                }
+                break;
 
             case 0:
                 cout << "Hasta luego." << endl;
@@ -462,4 +790,3 @@ int main() {
 
     return 0;
 }
-
